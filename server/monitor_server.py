@@ -74,6 +74,30 @@ def parse_metrics(text):
     return out
 
 
+def strata_metrics(j):
+    """把 Strata 的 JSON /metrics 換成與 llama.cpp 相同的速度欄位（gen_/prompt_ 的 live、last、avg）。
+    live：目前正在進行的回覆的即時速度；last：最近一次完成的回覆；avg：自引擎啟動以來的累計平均。"""
+    out = {}
+    live = j.get('live') or {}
+    reqs = j.get('requests') or []   # 最新的在最前面
+    tot = j.get('totals') or {}
+    active = live.get('state') not in (None, 'idle')
+    # 即時：生成中用 tok_s，提示處理中用 prefill_tok_s_mean
+    out['gen_live'] = live.get('tok_s') if active else None
+    out['prompt_live'] = live.get('prefill_tok_s_mean') if active else None
+    # 最近一次：生成取最新有 decode_tok_s 的請求；提示取最新「實際讀取的提示 token ÷ 提示耗時」
+    out['gen_last'] = next((r['decode_tok_s'] for r in reqs if r.get('decode_tok_s')), None)
+    out['prompt_last'] = next((r['prompt_read'] / (r['prompt_ms'] / 1000.0) for r in reqs
+                               if r.get('prompt_read') and r.get('prompt_ms')), None)
+    # 累計平均：輸出 token ÷ 解碼秒數；（提示 token − 重用的 token）÷ 提示秒數
+    dec_s = (tot.get('decode_ms') or 0) / 1000.0
+    pr_s = (tot.get('prompt_ms') or 0) / 1000.0
+    out['gen_avg'] = tot['output_tokens'] / dec_s if dec_s > 0 and tot.get('output_tokens') else None
+    read = (tot.get('prompt_tokens') or 0) - (tot.get('reused') or 0)
+    out['prompt_avg'] = read / pr_s if pr_s > 0 and read > 0 else None
+    return out
+
+
 # llama.cpp's llamacpp:*_tokens_seconds gauges are per-scrape-window averages that reset to 0 when idle,
 # so derive held speeds from the cumulative counters instead.
 _SP = {}
@@ -156,9 +180,14 @@ def llama_state():
         pass
     busy_now = any(x.get('is_processing') for x in slots)
     try:
-        s['metrics'] = parse_metrics(llama_get('/metrics'))
-        _speed('gen', s['metrics'], busy_now)
-        _speed('prompt', s['metrics'], busy_now)
+        raw_metrics = llama_get('/metrics')
+        if raw_metrics.lstrip().startswith('{'):
+            # Strata（JSON 格式的 /metrics）：直接換算成同樣的欄位，右側欄就能顯示速度
+            s['metrics'] = strata_metrics(json.loads(raw_metrics))
+        else:
+            s['metrics'] = parse_metrics(raw_metrics)
+            _speed('gen', s['metrics'], busy_now)
+            _speed('prompt', s['metrics'], busy_now)
     except Exception:
         s['metrics'] = None  # llama-server was started without --metrics
     # Live generation speed from the n_decoded delta between two polls (resets when the task changes).
