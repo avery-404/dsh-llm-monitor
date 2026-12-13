@@ -8,7 +8,7 @@ Stdlib only. The llama-server API key (if any) is read from the environment or a
 never included in the output.
 
 Usage:
-    python monitor_server.py [--host 127.0.0.1] [--port 8001] [--llama http://127.0.0.1:8000]
+    python monitor_server.py [--host 127.0.0.1] [--port 8001] [--llama http://127.0.0.1:8000] [--allow-host NAME]
                              [--llama-log FILE] [--vision-flag FILE --vision-restart-cmd CMD]
 
 Environment (all optional):
@@ -20,6 +20,7 @@ Environment (all optional):
 """
 import argparse
 import ctypes
+import ipaddress
 import json
 import os
 import re
@@ -270,6 +271,22 @@ def mem_state():
 RESTART_WINDOW = 240.0  # seconds a restart may take before another switch is allowed again
 _RESTART = {'t': 0.0}
 _LOOPBACK = ('127.0.0.1', '::1', 'localhost')
+# Host names (besides IP addresses and localhost) under which a browser may change settings; --allow-host adds more.
+ALLOWED_HOSTS = set()
+
+
+def host_allowed(host):
+    """A settings change is only accepted under an IP address, localhost, or a name given with --allow-host.
+    DNS rebinding needs an attacker-controlled host name that resolves to this computer, so refusing unknown names
+    closes it while LAN use by IP (e.g. from a phone) keeps working."""
+    host = host.lower()
+    if host == 'localhost' or host in ALLOWED_HOSTS:
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
 
 
 def vision_enabled():
@@ -362,12 +379,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _same_site(self):
-        """A browser page may change the setting only from the same host as this server (blocks other websites)."""
+        """A browser page may change the setting only from the same host as this server (blocks other websites),
+        and only under an IP address, localhost or an --allow-host name (blocks DNS rebinding, where a hostile
+        site's own name is pointed at this computer so that Origin and Host match)."""
+        host = (self.headers.get('Host') or '').rsplit(':', 1)[0].strip('[]')
+        if not host_allowed(host):
+            return False
         origin = self.headers.get('Origin')
         if not origin:
             return True
-        host = (self.headers.get('Host') or '').rsplit(':', 1)[0].strip('[]')
-        return (urlparse(origin).hostname or '') == host
+        return (urlparse(origin).hostname or '').lower() == host.lower()
 
     def _local_only(self):
         """The vision switch restarts the model: only this computer, and only under a loopback Host name
@@ -421,6 +442,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--host', default='127.0.0.1', help='bind address (use 0.0.0.0 to reach it from a phone on your LAN)')
     ap.add_argument('--port', type=int, default=8001)
+    ap.add_argument('--allow-host', action='append', default=[], metavar='NAME',
+                    help='host name (besides IP addresses and localhost) the tab may change settings under, '
+                         'e.g. a Tailscale or mDNS name; repeatable')
     ap.add_argument('--llama', default=LLAMA, help='llama-server base URL')
     ap.add_argument('--outsource-dir', default=os.environ.get('OUTSOURCE_DIR') or str(Path.home() / '.dsh' / 'outsource'),
                     help='data folder shared with the dsh-compaction-outsource plugin (default: ~/.dsh/outsource)')
@@ -431,6 +455,7 @@ def main():
     ap.add_argument('--vision-restart-cmd', default=os.environ.get('VISION_RESTART_CMD'),
                     help='command that restarts llama-server so it re-reads the marker file (enables the vision switch)')
     args = ap.parse_args()
+    ALLOWED_HOSTS.update(h.lower() for h in args.allow_host)
     PANEL = Panel(args.outsource_dir) if Panel else None
     LLAMA = args.llama.rstrip('/')
     KEY = load_key()

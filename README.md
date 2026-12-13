@@ -81,7 +81,7 @@ Open any conversation → click the sidebar button at the top right → pick the
 
 ## Outsourcing section (optional)
 
-Install [dsh-compaction-outsource](https://github.com/avery-404/dsh-compaction-outsource) as well and the tab gets an **Outsourcing** section: switch the helper AI, pick its model and effort, and see which AI wrote the last compaction. It is **off by default**. The server reads and writes the same data folder as that plugin (`--outsource-dir`, default `~/.dsh/outsource`). Changing the setting from a browser is only accepted from the same host as the server.
+Install [dsh-compaction-outsource](https://github.com/avery-404/dsh-compaction-outsource) as well and the tab gets an **Outsourcing** section: switch the helper AI, pick its model and effort, and see which AI wrote the last compaction. It is **off by default**. The server reads and writes the same data folder as that plugin (`--outsource-dir`, default `~/.dsh/outsource`). Changing the setting from a browser is only accepted from the same host as the server, and only when that host is an IP address or `localhost` (this blocks DNS rebinding). If you open DSH by a host name, such as a Tailscale or `.local` name, add it with `--allow-host NAME`.
 
 The model box is a drop-down that always lists every choice, each with a short description (for example `gemini-3.8-flash-low — fastest, lightest`, `Haiku — Newest Haiku: cheapest`), plus **Custom…** for any other id. The agy list is what `agy models` prints. The Claude entries (Haiku / Sonnet / Opus) and DeepSeek Flash are shown by name and marked "newest" instead of a version number, because they always point to the newest model of that family, so an update never leaves a stale number on screen.
 
